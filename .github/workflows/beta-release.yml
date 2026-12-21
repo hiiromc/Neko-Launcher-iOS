@@ -43,7 +43,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: jre17-runtime-diagnostic
-          path: depends/java-17-openjdk/lib/server/libjvm.dylib
+          path: |
+            depends/java-17-openjdk/lib/server/libjvm.dylib
+            depends/java-21-openjdk/lib/server/libjvm.dylib
           if-no-files-found: ignore
 
       - name: Upload IPA artifact

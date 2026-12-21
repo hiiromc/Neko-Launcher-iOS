@@ -23,12 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-ORIGINAL_PREFIX = bytes.fromhex(
-    "fc6fbda9"  # stp x28, x27, [sp, #-0x30]!
-    "f44f01a9"  # stp x20, x19, [sp, #0x10]
-    "fd7b02a9"  # stp x29, x30, [sp, #0x20]
-    "fd830091"  # add x29, sp, #0x20
-)
 RETURN_TRUE = bytes.fromhex(
     "20008052"  # mov w0, #1
     "c0035fd6"  # ret
@@ -42,19 +36,21 @@ class RuntimePatch:
     detector_offset: int
     original_sha256: str
     patched_sha256: str
+    original_prefix: bytes
 
 
 RUNTIMES = {
     17: RuntimePatch(
-        detector_offset=0x7B3CD0,
+        detector_offset=0x7B3E0C,
         original_sha256=(
-            "c78b4d75f9ab385cf8c5c936bd925816"
-            "31c4a1491ac0208d7e4519e1312b07ab"
+            "8f686c8b4c95a9c93fffddd5e944bbb9"
+            "8dfb423ac84c29f8280aeb26d58aa6ac"
         ),
         patched_sha256=(
-            "84cc7bc661d27c04f9d1fd178cd258013"
-            "3198826c811e52c16c428ee71c3de50"
+            "36c2e94f57ed832f43c47059b88817cc"
+            "c8b1562f14463201ee1bbce62c1f90b7"
         ),
+        original_prefix=bytes.fromhex("fd7bbfa9fd030091"),
     ),
     21: RuntimePatch(
         detector_offset=0x81FB8C,
@@ -65,6 +61,9 @@ RUNTIMES = {
         patched_sha256=(
             "6c56f8af7b967088baf06ea812add9593"
             "d6b88fcb849a8afae0df688ba7264bd"
+        ),
+        original_prefix=bytes.fromhex(
+            "fc6fbda9f44f01a9fd7b02a9fd830091"
         ),
     ),
 }
@@ -119,7 +118,7 @@ def patch_runtime(
         return "already patched"
 
     if digest != profile.original_sha256:
-        candidates = _find_all(data, ORIGINAL_PREFIX)
+        candidates = _find_all(data, profile.original_prefix)
         locations = ", ".join(f"0x{offset:x}" for offset in candidates)
         if locations:
             locations = f"; matching detector prologue found at {locations}"
@@ -131,9 +130,9 @@ def patch_runtime(
 
     prefix = data[
         profile.detector_offset:
-        profile.detector_offset + len(ORIGINAL_PREFIX)
+        profile.detector_offset + len(profile.original_prefix)
     ]
-    if prefix != ORIGINAL_PREFIX:
+    if prefix != profile.original_prefix:
         raise PatchError(
             "unexpected DeviceRequiresTXMWorkaround prologue at "
             f"0x{profile.detector_offset:x}: {prefix.hex()}"
