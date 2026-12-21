@@ -53,18 +53,16 @@ RUNTIMES = {
         original_prefix=bytes.fromhex("fd7bbfa9fd030091"),
     ),
     21: RuntimePatch(
-        detector_offset=0x81FB8C,
+        detector_offset=0x81AF38,
         original_sha256=(
-            "628ecae014da8029f4b9182ca4eacb53"
-            "c71c42a95e66f88cb7f09164f76a2c35"
+            "88d7fb0eae4cece29197f0963bf420a1"
+            "977603ca3c01dfcec082f1955ae4d956"
         ),
         patched_sha256=(
-            "6c56f8af7b967088baf06ea812add9593"
-            "d6b88fcb849a8afae0df688ba7264bd"
+            "6f67d79febead37c44945816edffa294"
+            "ce59950f8bf7d71ad880472ca385b289"
         ),
-        original_prefix=bytes.fromhex(
-            "fc6fbda9f44f01a9fd7b02a9fd830091"
-        ),
+        original_prefix=bytes.fromhex("fd7bbfa9fd030091"),
     ),
 }
 
