@@ -78,6 +78,17 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _find_all(data: bytes, needle: bytes) -> list[int]:
+    offsets = []
+    start = 0
+    while True:
+        offset = data.find(needle, start)
+        if offset < 0:
+            return offsets
+        offsets.append(offset)
+        start = offset + 1
+
+
 def _marker_path(libjvm: Path) -> Path:
     try:
         return libjvm.parents[2] / MARKER_NAME
@@ -108,10 +119,14 @@ def patch_runtime(
         return "already patched"
 
     if digest != profile.original_sha256:
+        candidates = _find_all(data, ORIGINAL_PREFIX)
+        locations = ", ".join(f"0x{offset:x}" for offset in candidates)
+        if locations:
+            locations = f"; matching detector prologue found at {locations}"
         raise PatchError(
             f"unsupported JRE {runtime_version} SHA-256 "
             f"(expected {profile.original_sha256} or "
-            f"{profile.patched_sha256}, got {digest})"
+            f"{profile.patched_sha256}, got {digest}){locations}"
         )
 
     prefix = data[
