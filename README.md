@@ -22,7 +22,7 @@
 ---
 
 ## Giới thiệu
-**Neko Launcher** là bản fork từ `catsruledogs/Amethyst-iOS-25`. Dự án hướng tới việc duy trì một nhánh iOS gọn nhẹ, dễ bảo trì và có thể mở rộng dần qua từng bản phát hành thay vì dồn quá nhiều thay đổi thiếu ổn định ngay từ đầu.
+**Neko Launcher** là bản fork độc lập từ [`catsruledogs/Amethyst-iOS-25`](https://github.com/catsruledogs/Amethyst-iOS-25). Dự án hướng tới việc duy trì một nhánh iOS gọn nhẹ, dễ bảo trì và có thể mở rộng dần qua từng bản phát hành thay vì dồn quá nhiều thay đổi thiếu ổn định ngay từ đầu.
 
 ## Thay đổi trong Beta 0.1
 - Giữ thương hiệu và logo Neko.
@@ -32,7 +32,7 @@
 - Cập nhật quy trình đóng gói `.ipa` và cấu hình Java runtime.
 
 ## Cách tải về
-1. Truy cập tab **Actions** của repository và chọn lần chạy mới nhất của `Build iOS beta IPA`.
+1. Truy cập [GitHub Actions](https://github.com/hiiromc/Neko-Launcher-iOS/actions/workflows/beta-release.yml) và chọn lần chạy mới nhất của `Build iOS beta IPA`.
 2. Đăng nhập tài khoản GitHub và cuộn xuống mục **Artifacts**.
 3. Tải về tệp `neko-launcher-beta-0.1`.
 
@@ -56,3 +56,5 @@
 ## Ghi công & Mã nguồn (Credits)
 - Mã nguồn gốc: [`catsruledogs/Amethyst-iOS-25`](https://github.com/catsruledogs/Amethyst-iOS-25)
 - Nền tảng: **Amethyst** / **PojavLauncher**
+
+Neko Launcher là dự án độc lập, không liên kết với Mojang hay Microsoft. Dự án được cấp phép theo GPL-3.0; các thành phần đi kèm có thể có giấy phép riêng. Xem `LICENSE` và mã nguồn upstream để biết thêm chi tiết.
