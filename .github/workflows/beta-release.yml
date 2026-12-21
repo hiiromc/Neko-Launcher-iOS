@@ -38,6 +38,14 @@ jobs:
             SDKPATH="$(xcrun --sdk iphoneos --show-sdk-path)"
           test -s artifacts/org.angelauramc.amethyst-0.1-ios.ipa
 
+      - name: Preserve JRE 17 diagnostic on build failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jre17-runtime-diagnostic
+          path: depends/java-17-openjdk/lib/server/libjvm.dylib
+          if-no-files-found: ignore
+
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
