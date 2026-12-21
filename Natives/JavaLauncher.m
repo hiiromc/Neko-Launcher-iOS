@@ -1,7 +1,10 @@
+#include <mach/mach.h>
+#include <mach/task.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <libgen.h>
+#include <mach/mach.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,11 +13,11 @@
 #include <unistd.h>
 
 #include "utils.h"
+#include "ZinkConfig.h"
 
 #import "ios_uikit_bridge.h"
 #import "JavaLauncher.h"
 #import "LauncherPreferences.h"
-#import "MinecraftOptionUtils.h"
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
 
@@ -49,6 +52,9 @@ void init_loadDefaultEnv() {
     // Override OpenGL version to 4.1 for Zink
     setenv("MESA_GL_VERSION_OVERRIDE", "4.1", 1);
 
+    // Suppress [mvk-info] log spam (swapchain creation, etc.)
+    setenv("MVK_CONFIG_LOG_LEVEL", "2", 1);
+
     // Runs JVM in a separate thread
     setenv("HACK_IGNORE_START_ON_FIRST_THREAD", "1", 1);
 }
@@ -67,6 +73,82 @@ void init_loadCustomEnv() {
         NSString *value = [line substringFromIndex:range.location+range.length];
         setenv(key.UTF8String, value.UTF8String, 1);
         NSLog(@"[JavaLauncher] Added custom env variable: %@", line);
+    }
+}
+
+void init_loadMobileGluesConfig() {
+    NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
+    BOOL usesMobileGlues = [renderer isEqualToString:@ RENDERER_NAME_MOBILEGLUES] ||
+        [renderer isEqualToString:@"auto"] ||
+        [renderer isEqualToString:@ RENDERER_NAME_VULKAN];
+
+    if (!usesMobileGlues) {
+        return;
+    }
+
+    NSString *mgDirPath = [NSString stringWithFormat:@"%s/MG", getenv("POJAV_HOME")];
+    setenv("MG_DIR_PATH", mgDirPath.UTF8String, 1);
+
+    NSMutableDictionary *config = [NSMutableDictionary dictionary];
+
+    // Set safe defaults for compatibility, then let user preferences override
+    config[@"enableExtGL43"] = @1;
+    config[@"enableExtDirectStateAccess"] = @1;
+    config[@"maxGlslCacheSize"] = @128;
+    config[@"customGLVersion"] = @0x030100;
+
+    id enableAngle = getPrefObject(@"mobileglues.enable_angle");
+    if (enableAngle) config[@"enableANGLE"] = [enableAngle boolValue] ? @1 : @0;
+
+    id enableNoError = getPrefObject(@"mobileglues.enable_no_error");
+    if (enableNoError) config[@"enableNoError"] = @([enableNoError intValue]);
+
+    id enableExtTimerQuery = getPrefObject(@"mobileglues.enable_ext_timer_query");
+    if (enableExtTimerQuery) config[@"enableExtTimerQuery"] = [enableExtTimerQuery boolValue] ? @1 : @0;
+
+    id enableExtComputeShader = getPrefObject(@"mobileglues.enable_ext_compute_shader");
+    if (enableExtComputeShader) config[@"enableExtComputeShader"] = [enableExtComputeShader boolValue] ? @1 : @0;
+
+    id enableExtDirectStateAccess = getPrefObject(@"mobileglues.enable_ext_direct_state_access");
+    if (enableExtDirectStateAccess) config[@"enableExtDirectStateAccess"] = [enableExtDirectStateAccess boolValue] ? @1 : @0;
+
+    id maxGlslCacheSize = getPrefObject(@"mobileglues.max_glsl_cache_size");
+    if (maxGlslCacheSize) config[@"maxGlslCacheSize"] = @([maxGlslCacheSize intValue]);
+
+    id multidrawMode = getPrefObject(@"mobileglues.multidraw_mode");
+    if (multidrawMode) config[@"multidrawMode"] = @([multidrawMode intValue]);
+
+    id angleDepthClearFixMode = getPrefObject(@"mobileglues.angle_depth_clear_fix_mode");
+    if (angleDepthClearFixMode) config[@"angleDepthClearFixMode"] = [angleDepthClearFixMode boolValue] ? @1 : @0;
+
+    id customGlVersion = getPrefObject(@"mobileglues.custom_gl_version");
+    if (customGlVersion) {
+        NSString *verStr = [customGlVersion description];
+        if ([verStr isEqualToString:@"3.0"]) config[@"customGLVersion"] = @0x030000;
+        else if ([verStr isEqualToString:@"3.1"]) config[@"customGLVersion"] = @0x030100;
+        else if ([verStr isEqualToString:@"3.2"]) config[@"customGLVersion"] = @0x030200;
+        else if ([verStr isEqualToString:@"3.3"]) config[@"customGLVersion"] = @0x030300;
+        else if ([verStr isEqualToString:@"4.0"]) config[@"customGLVersion"] = @0x040000;
+        else if ([verStr isEqualToString:@"4.1"]) config[@"customGLVersion"] = @0x040100;
+        else if ([verStr isEqualToString:@"4.2"]) config[@"customGLVersion"] = @0x040200;
+        else if ([verStr isEqualToString:@"4.3"]) config[@"customGLVersion"] = @0x040300;
+        else if ([verStr isEqualToString:@"4.4"]) config[@"customGLVersion"] = @0x040400;
+        else if ([verStr isEqualToString:@"4.5"]) config[@"customGLVersion"] = @0x040500;
+        else if ([verStr isEqualToString:@"4.6"]) config[@"customGLVersion"] = @0x040600;
+    }
+
+    id fsr1Setting = getPrefObject(@"mobileglues.fsr1_setting");
+    if (fsr1Setting) config[@"fsr1Setting"] = @([fsr1Setting intValue]);
+
+    NSError *error = nil;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:config options:NSJSONWritingPrettyPrinted error:&error];
+    if (jsonData) {
+        NSString *jsonString = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+        [fm createDirectoryAtPath:mgDirPath withIntermediateDirectories:YES attributes:nil error:nil];
+        [jsonString writeToFile:[mgDirPath stringByAppendingPathComponent:@"config.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        NSLog(@"[JavaLauncher] MobileGlues config written to %@/config.json", mgDirPath);
+    } else {
+        NSLog(@"[JavaLauncher] Failed to serialize MobileGlues config: %@", error);
     }
 }
 
@@ -99,54 +181,42 @@ void init_loadCustomJvmFlags(int* argc, const char** argv) {
     }
 }
 
+static BOOL RuntimeSupportsDebugJITMapping(NSString *javaHome) {
+    NSString *marker = [javaHome
+        stringByAppendingPathComponent:@".amethyst-mirror-mapping"];
+    NSString *contents = [NSString stringWithContentsOfFile:marker
+        encoding:NSUTF8StringEncoding error:nil];
+    return [contents isEqualToString:@"amethyst-mirror-mapping-v1\n"];
+}
+
+static NSString *BundledDebugJITRuntime(int minimumVersion) {
+    NSArray<NSNumber *> *supportedVersions = @[@17, @21, @25];
+    for (NSNumber *version in supportedVersions) {
+        if (version.intValue < minimumVersion) continue;
+        NSString *javaHome = [NSString stringWithFormat:
+            @"%@/java_runtimes/java-%@-openjdk",
+            NSBundle.mainBundle.bundlePath, version];
+        if (RuntimeSupportsDebugJITMapping(javaHome)) {
+            return javaHome;
+        }
+    }
+    return nil;
+}
+
 int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
     NSLog(@"[JavaLauncher] Beginning JVM launch");
+    const int requiredJavaVersion = minVersion;
 
     init_loadDefaultEnv();
     init_loadCustomEnv();
+    init_loadMobileGluesConfig();
 
-    DeviceGetJITFlags(YES); // refresh JIT flags right after loading env
-    BOOL requiresTXMWorkaround = DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM);
+    // Custom environment variables may override JIT_FLAGS, so refresh after
+    // loading them. The debug-mapping decision is based on the executable-map
+    // capability test rather than probing Apple's private Preboot layout.
+    DeviceGetJITFlags(YES);
+    BOOL requiresDebugJITMapping = DeviceNeedsDebugJITMapping();
     BOOL jit26AlwaysAttached = getPrefBool(@"debug.debug_always_attached_jit");
-    if (requiresTXMWorkaround) {
-        static void *result;
-        if(!result) result = JIT26CreateRegionLegacy(getpagesize());
-        if ((uint32_t)result != 0x690000E0) {
-            munmap(result, getpagesize());
-            // we can't continue since legacy script only allows calling breakpoint once
-            NSString *inBundleScriptPath = [NSBundle.mainBundle pathForResource:@"UniversalJIT26" ofType:@"js"];
-            NSString *lcAppInfoPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"];
-            NSMutableDictionary *lcAppInfo = [NSMutableDictionary dictionaryWithContentsOfFile:lcAppInfoPath];
-            if(lcAppInfo) {
-                // if this is inside LiveContainer, we assign script ourselves and prompt user to restart Amethyst
-                lcAppInfo[@"jitLaunchScriptJs"] = [[NSData dataWithContentsOfFile:inBundleScriptPath] base64EncodedStringWithOptions:0];
-                if([lcAppInfo writeToFile:lcAppInfoPath atomically:YES]) {
-                    showDialog(localize(@"Error", nil), @"Amethyst was launched with a legacy script. We have updated the script to Universal, please restart LiveContainer to continue.");
-                    [PLLogOutputView handleExitCode:1];
-                    return 1;
-                }
-            }
-            [NSFileManager.defaultManager copyItemAtPath:inBundleScriptPath toPath:[NSString stringWithFormat:@"%s/UniversalJIT26.js", getenv("AME_HOME")] error:nil];
-            showDialog(localize(@"Error", nil), @"Support for legacy script has been removed. Please switch to Universal JIT script. To import it, long-press on Amethyst when enabling JIT in StikDebug and tap \"Assign Script\", then go to Amethyst's Documents directory and pick it. (on sideloaded StikDebug, the builtin script is named Amethyst-MeloNX.js)");
-            [PLLogOutputView handleExitCode:1];
-            return 1;
-        }
-        JIT26SendJITScript([NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"UniversalJIT26Extension" ofType:@"js"]]);
-        JIT26SetDetachAfterFirstBr(!jit26AlwaysAttached);
-        // make sure we don't get stuck in EXC_BAD_ACCESS
-        task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, 0, EXCEPTION_DEFAULT, MACHINE_THREAD_STATE);
-    }
-    if (!requiresTXMWorkaround || jit26AlwaysAttached) {
-        if (jit26AlwaysAttached) {
-            // Only allow StikDebug to catch our breakpoints to prevent any stutters
-            task_set_exception_ports(mach_task_self(), EXC_MASK_ALL & ~EXC_MASK_BREAKPOINT, 0,
-                EXCEPTION_DEFAULT, THREAD_STATE_NONE);
-        }
-        // Activate Library Validation bypass for external runtime and dylibs (JNA, etc)
-        init_bypassDyldLibValidation();
-    } else {
-        NSLog(@"[DyldLVBypass] Hook disabled! Loading unsigned dylib will cause code signature error.");
-    }
 
     BOOL launchJar = NO;
     NSString *gameDir;
@@ -169,18 +239,28 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             defaultJRETag = @"1_17_newer";
         }
 
-        // Setup RENDERER
+        // Setup AMETHYST_RENDERER
         NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
         NSLog(@"[JavaLauncher] RENDERER is set to %@\n", renderer);
-        setenv("RENDERER", renderer.UTF8String, 1);
+        setenv("AMETHYST_RENDERER", renderer.UTF8String, 1);
+
+        // Apply Zink-specific environment variables if Zink renderer is selected
+        if ([renderer hasPrefix:@"libOSMesa"]) {
+            [ZinkConfig applyZinkEnvironmentFromPreferences];
+            // Show active config summary as a console-readable env var + log
+            NSString *configSummary = [ZinkConfig activeConfigSummary];
+            NSLog(@"[ZinkConfig] ========== Zink Renderer Active ==========");
+            NSLog(@"[ZinkConfig] %@", configSummary);
+            setenv("ZINK_ACTIVE_CONFIG", configSummary.UTF8String, 1);
+        }
         // Setup gameDir
         gameDir = [NSString stringWithFormat:@"%s/instances/%@/%@",
-            getenv("AME_HOME"), getPrefObject(@"general.game_directory"),
+            getenv("POJAV_HOME"), getPrefObject(@"general.game_directory"),
             [PLProfiles resolveKeyForCurrentProfile:@"gameDir"]]
             .stringByStandardizingPath;
     } else {
         defaultJRETag = @"execute_jar";
-        gameDir = @(getenv("GAME_DIR"));
+        gameDir = @(getenv("POJAV_GAME_DIR"));
         launchJar = YES;
     }
     NSLog(@"[JavaLauncher] Looking for Java %d or later", minVersion);
@@ -192,20 +272,80 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         showDialog(localize(@"Error", nil), [NSString stringWithFormat:localize(@"java.error.missing_runtime", nil),
             isExecuteJar ? [launchTarget lastPathComponent] : PLProfiles.current.selectedProfile[@"lastVersionId"], minVersion]);
         return 1;
-    } else if ([javaHome hasPrefix:@(getenv("AME_HOME"))]) {
-        // Copy libawt_xawt.dylib
+    }
+
+    if (requiresDebugJITMapping && !RuntimeSupportsDebugJITMapping(javaHome)) {
+        // JRE 8 predates the mirror-mapping HotSpot option. On iOS 26.6+
+        // direct executable mappings are unavailable, so use the nearest
+        // bundled patched runtime instead of passing an unknown VM option or
+        // crashing in the old APRR path.
+        NSString *fallbackJavaHome = BundledDebugJITRuntime(MAX(minVersion, 17));
+        if (fallbackJavaHome == nil) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Error", nil),
+                @"The selected Java runtime cannot create executable code on "
+                 "this iOS version. Install or select the bundled patched "
+                 "Java 17, 21, or 25 runtime.");
+            return 1;
+        }
+        NSLog(@"[JavaLauncher] Runtime %@ lacks debug JIT mapping support; "
+              "using bundled runtime %@", javaHome, fallbackJavaHome);
+        javaHome = fallbackJavaHome;
+    }
+
+    if ([javaHome hasPrefix:@(getenv("POJAV_HOME"))]) {
+        // Symlink libawt_xawt.dylib
         NSString *dest = [NSString stringWithFormat:@"%@/lib/libawt_xawt.dylib", javaHome];
         NSString *source = [NSString stringWithFormat:@"%@/Frameworks/libawt_xawt.dylib", NSBundle.mainBundle.bundlePath];
         NSError *error;
-        [fm removeItemAtPath:dest error:nil];
-        [fm copyItemAtPath:source toPath:dest error:&error];
+        [fm createSymbolicLinkAtPath:dest withDestinationPath:source error:&error];
         if (error) {
-            NSLog(@"[JavaLauncher] Copy libawt_xawt.dylib failed: %@", error.localizedDescription);
+            NSLog(@"[JavaLauncher] Symlink libawt_xawt.dylib failed: %@", error.localizedDescription);
         }
     }
 
     setenv("JAVA_HOME", javaHome.UTF8String, 1);
     NSLog(@"[JavaLauncher] JAVA_HOME has been set to %@", javaHome);
+
+    if (requiresDebugJITMapping) {
+        static void *result;
+        if(!result) result = JIT26CreateRegionLegacy(getpagesize());
+        if ((uint32_t)result != 0x690000E0) {
+            munmap(result, getpagesize());
+            // we can't continue since legacy script only allows calling breakpoint once
+            NSString *inBundleScriptPath = [NSBundle.mainBundle pathForResource:@"UniversalJIT26" ofType:@"js"];
+            NSString *lcAppInfoPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"];
+            NSMutableDictionary *lcAppInfo = [NSMutableDictionary dictionaryWithContentsOfFile:lcAppInfoPath];
+            if(lcAppInfo) {
+                // if this is inside LiveContainer, we assign script ourselves and prompt user to restart Amethyst
+                lcAppInfo[@"jitLaunchScriptJs"] = [[NSData dataWithContentsOfFile:inBundleScriptPath] base64EncodedStringWithOptions:0];
+                if([lcAppInfo writeToFile:lcAppInfoPath atomically:YES]) {
+                    showDialog(localize(@"Error", nil), @"Amethyst was launched with a legacy script. We have updated the script to Universal, please restart LiveContainer to continue.");
+                    [PLLogOutputView handleExitCode:1];
+                    return 1;
+                }
+            }
+            [NSFileManager.defaultManager copyItemAtPath:inBundleScriptPath toPath:[NSString stringWithFormat:@"%s/UniversalJIT26.js", getenv("POJAV_HOME")] error:nil];
+            showDialog(localize(@"Error", nil), @"Support for legacy script has been removed. Please switch to Universal JIT script. To import it, long-press on Amethyst when enabling JIT in StikDebug and tap \"Assign Script\", then go to Amethyst's Documents directory and pick it. (on sideloaded StikDebug, the builtin script is named Amethyst-MeloNX.js)");
+            [PLLogOutputView handleExitCode:1];
+            return 1;
+        }
+        JIT26SendJITScript([NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"UniversalJIT26Extension" ofType:@"js"]]);
+        JIT26SetDetachAfterFirstBr(!jit26AlwaysAttached);
+        // make sure we don't get stuck in EXC_BAD_ACCESS
+        task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, 0, EXCEPTION_DEFAULT, MACHINE_THREAD_STATE);
+    }
+    if (!requiresDebugJITMapping || jit26AlwaysAttached) {
+        if (jit26AlwaysAttached) {
+            // Only allow StikDebug to catch our breakpoints to prevent any stutters
+            task_set_exception_ports(mach_task_self(), EXC_MASK_ALL & ~EXC_MASK_BREAKPOINT, 0,
+                EXCEPTION_DEFAULT, THREAD_STATE_NONE);
+        }
+        // Activate Library Validation bypass for external runtime and dylibs (JNA, etc)
+        init_bypassDyldLibValidation();
+    } else {
+        NSLog(@"[DyldLVBypass] Hook disabled! Loading unsigned dylib will cause code signature error.");
+    }
 
     int allocmem;
     if (getPrefBool(@"java.auto_ram")) {
@@ -225,9 +365,6 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         return 1;
     }
 
-    // Setup options.txt
-    [MinecraftOptionUtils setupOptionsAtGameDir:gameDir];
-    
     int margc = -1;
     const char *margv[1000];
 
@@ -240,7 +377,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     margv[++margc] = [NSString stringWithFormat:@"-Xmx%dM", allocmem].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@/Frameworks", NSBundle.mainBundle.bundlePath].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", gameDir].UTF8String;
-    margv[++margc] = [NSString stringWithFormat:@"-Duser.home=%s", getenv("AME_HOME")].UTF8String;
+    margv[++margc] = [NSString stringWithFormat:@"-Duser.home=%s", getenv("POJAV_HOME")].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.timezone=%@", NSTimeZone.localTimeZone.name].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-DUIScreen.maximumFramesPerSecond=%d", (int)UIScreen.mainScreen.maximumFramesPerSecond].UTF8String;
     margv[++margc] = "-Dorg.lwjgl.glfw.checkThread0=false";
@@ -249,14 +386,63 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     margv[++margc] = "-Dlog4j2.formatMsgNoLookups=true";
 
     // Preset OpenGL libname
-    const char *glLibName = getenv("RENDERER");
+    const char *glLibName = getenv("AMETHYST_RENDERER");
     if (glLibName) {
         if (!strcmp(glLibName, "auto")) {
-            // workaround only applies to 1.20.2+
-            glLibName = RENDERER_NAME_MTL_ANGLE;
+            // Minecraft versions that require Java 25 can reach texture-buffer
+            // paths unsupported by the bundled ANGLE build. Use MobileGlues
+            // for those versions while retaining the existing auto behavior
+            // for older games.
+            if (!launchJar && requiredJavaVersion >= 25) {
+                glLibName = RENDERER_NAME_MOBILEGLUES;
+                setenv("AMETHYST_RENDERER", glLibName, 1);
+            } else {
+                glLibName = RENDERER_NAME_MTL_ANGLE;
+            }
         }
-        margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.opengl.libname=%s", glLibName].UTF8String;
+        // libMoltenVK is a Vulkan loader, not a GL implementation; binding it as
+        // opengl.libname makes LWJGL fail looking up GL symbols. The Vulkan
+        // libname is set in PojavLauncher.java instead.
+        //
+        // BUT: Minecraft 26.2's NativeLibrariesBootstrap.loadOpenGL() initializes
+        // org.lwjgl.opengl.GL during startup REGARDLESS of which renderer the
+        // game ultimately uses. With opengl.libname unset, LWJGL falls back to
+        // MacOSXLibraryBundle.getWithIdentifier("com.apple.opengl") which fails
+        // on iOS (no system OpenGL framework) →
+        //   java.lang.UnsatisfiedLinkError: Failed to retrieve bundle with
+        //   identifier: com.apple.opengl
+        // Point opengl.libname at libmobileglues.dylib for Vulkan setups —
+        // MobileGlues is purpose-built for GL-on-Metal/Vulkan on mobile and
+        // already uses our shipped libspirv-cross.dylib for shader translation.
+        // GL.create() finds GL function pointers; if Minecraft ever does call
+        // a GL entry point (compat code, shader build, etc.) MobileGlues can
+        // route it through Vulkan rather than crashing like a context-less
+        // gl4es would.
+        if (strcmp(glLibName, RENDERER_NAME_VULKAN) == 0) {
+            setenv("MVK_CONFIG_RESUME_LOST_DEVICE", "1", 1);
+            setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "1", 1);
+            setenv("MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS", "1", 1);
+        }
+        const char *openglLibName = (strcmp(glLibName, RENDERER_NAME_VULKAN) == 0)
+            ? RENDERER_NAME_MOBILEGLUES
+            : glLibName;
+        margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.opengl.libname=%s", openglLibName].UTF8String;
     }
+
+    // Point LWJGL spvc bindings at libspirv-cross-c-shared.0.dylib (the one
+    // MobileGlues ships and that's already loaded into the process by the
+    // time spvc.<clinit> runs). LWJGL's default would be to dlopen
+    // "libspirv-cross.dylib"; if we ship a separate file with that filename
+    // it collides at dyld registration because both share the install_name
+    // @rpath/libspirv-cross-c-shared.0.dylib. Reusing the already-loaded
+    // C library avoids the duplicate.
+    //
+    // NOTE: LWJGL's Library.loadNative passes the configured libname through
+    // Platform.mapLibraryNameBundled which on macOS prefixes "lib" and
+    // suffixes ".dylib". Pass just the base name "spirv-cross-c-shared.0"
+    // so the result is libspirv-cross-c-shared.0.dylib (not
+    // liblibspirv-cross-c-shared.0.dylib.dylib).
+    margv[++margc] = "-Dorg.lwjgl.spvc.libname=spirv-cross-c-shared.0";
 
     NSString *librariesPath = [NSString stringWithFormat:@"%@/libs", NSBundle.mainBundle.bundlePath];
     margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/patchjna_agent.jar=", librariesPath].UTF8String;
@@ -268,24 +454,32 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     margv[++margc] = "-XX:+UnlockExperimentalVMOptions";
     margv[++margc] = "-XX:+DisablePrimordialThreadGuardPages";
 
-    // On iOS 26, use mirror mapped JIT by default
-    if (@available(iOS 26.0, *)) {
+    // Use ParallelGC instead of G1GC. On mobile with limited heap (~922MB),
+    // G1GC's Full GC can pause the app for 1-2 minutes, causing the "freeze
+    // then resume" issue. ParallelGC is more efficient for small heaps and
+    // avoids stop-the-world compaction stalls on iOS.
+    margv[++margc] = "-XX:+UseParallelGC";
+    margv[++margc] = "-XX:ParallelGCThreads=2";
+
+    // The patched runtimes interpret this flag as permission to request the
+    // debugger-backed RX mapping. Only enable it after the Universal JIT
+    // script has been selected for a device that cannot create RX mappings.
+    if (requiresDebugJITMapping) {
         margv[++margc] = "-XX:+MirrorMappedCodeCache";
     }
-
     // Disable Forge 1.16.x early progress window
     margv[++margc] = "-Dfml.earlyprogresswindow=false";
-
-    // disable sodiums lwjgl check
-    // probaby not needed since ive only seen it appear in 26.3 but just to be safe ig
-    margv[++margc] = "-Dsodium.checks.issue2561=false";
 
     // Load java
     NSString *libjlipath8 = [NSString stringWithFormat:@"%@/lib/jli/libjli.dylib", javaHome]; // java 8
     NSString *libjlipath11 = [NSString stringWithFormat:@"%@/lib/libjli.dylib", javaHome]; // java 11+
     BOOL isJava8 = [fm fileExistsAtPath:libjlipath8];
     setenv("INTERNAL_JLI_PATH", (isJava8 ? libjlipath8 : libjlipath11).UTF8String, 1);
+    NSLog(@"[Bisect] About to dlopen libjli at %s", getenv("INTERNAL_JLI_PATH"));
+    fflush(stdout); fflush(stderr);
     void* libjli = dlopen(getenv("INTERNAL_JLI_PATH"), RTLD_GLOBAL);
+    NSLog(@"[Bisect] dlopen returned %p", libjli);
+    fflush(stdout); fflush(stderr);
 
     if (!libjli) {
         const char *error = dlerror();
@@ -345,8 +539,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
     margv[++margc] = cacio_classpath.UTF8String;
 
-    // FIXME: the JVM arg is deprecated; and it is currently broken for Java 25
-    if (!getenv("JVM_KEEP_UseCompressedClassPointers") || !getEntitlementValue(@"com.apple.developer.kernel.extended-virtual-addressing")) {
+    if (!getEntitlementValue(@"com.apple.developer.kernel.extended-virtual-addressing")) {
         // In jailed environment, where extended virtual addressing entitlement isn't
         // present (for free dev account), allocating compressed space fails.
         // FIXME: does extended VA allow allocating compressed class space?

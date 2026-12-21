@@ -1,6 +1,6 @@
 # Neko Launcher for iOS
 
-Neko Launcher is an unofficial iOS launcher for Minecraft: Java Edition, based on [Taylen27/Amethyst-iOS](https://github.com/Taylen27/Amethyst-iOS). This project is independent and is not affiliated with Mojang or Microsoft.
+Neko Launcher is an unofficial iOS launcher for Minecraft: Java Edition, based on [catsruledogs/Amethyst-iOS-25](https://github.com/catsruledogs/Amethyst-iOS-25). This project is independent and is not affiliated with Mojang or Microsoft.
 
 ## Beta builds
 
@@ -10,7 +10,7 @@ Beta builds are experimental. Install only on devices you control and use a trus
 
 ## Building locally
 
-Building requires macOS, Xcode with the iOS SDK, CMake, GNU Make, `ldid`, and JDK 8. After installing dependencies and initializing submodules, run:
+Building requires macOS, Xcode with the iOS SDK, CMake, GNU Make, `ldid`, and JDK 8. After installing dependencies, run:
 
 ```sh
 gmake package PLATFORM=2 VERSION=0.1 RELEASE=1 SDKPATH="$(xcrun --sdk iphoneos --show-sdk-path)"

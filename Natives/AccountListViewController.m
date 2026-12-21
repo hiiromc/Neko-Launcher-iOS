@@ -27,7 +27,7 @@
     }
 
     // List accounts
-    NSString *listPath = [NSString stringWithFormat:@"%s/accounts", getenv("AME_HOME")];
+    NSString *listPath = [NSString stringWithFormat:@"%s/accounts", getenv("POJAV_HOME")];
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *files = [fm contentsOfDirectoryAtPath:listPath error:nil];
     for(NSString *file in files) {
@@ -108,7 +108,7 @@
 
         NSString *str = self.accountList[indexPath.row][@"username"];
         NSFileManager *fm = [NSFileManager defaultManager];
-        NSString *path = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), str];
+        NSString *path = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("POJAV_HOME"), str];
         if (self.whenDelete != nil) {
             self.whenDelete(str);
         }
@@ -260,33 +260,16 @@
 - (void)callbackMicrosoftAuth:(id)status success:(BOOL)success forCell:(UITableViewCell *)cell {
     if (status != nil) {
         if (success) {
-            if ([status isKindOfClass:NSString.class]) {
-                cell.detailTextLabel.text = status;
-            } else if ([status respondsToSelector:@selector(localizedDescription)]) {
-                cell.detailTextLabel.text = [status localizedDescription];
-            }
+            cell.detailTextLabel.text = status;
         } else {
             self.modalInPresentation = NO;
             self.tableView.userInteractionEnabled = YES;
             [self removeActivityIndicatorFrom:cell];
-            NSString *detail;
-            if ([status isKindOfClass:NSString.class]) {
-                detail = status;
-            } else if ([status isKindOfClass:NSError.class]) {
-                detail = ((NSError *)status).localizedDescription;
-                NSData *errorData = ((NSError *)status).userInfo[AFNetworkingOperationFailingURLResponseDataErrorKey];
-                if (errorData.length > 0) {
-                    NSString *response = [[NSString alloc] initWithData:errorData encoding:NSUTF8StringEncoding];
-                    if (response.length > 0) {
-                        detail = response;
-                    }
-                }
-            } else {
-                detail = [status description] ?: @"Unknown authentication error";
-            }
-            cell.detailTextLabel.text = detail;
-            NSLog(@"[MSA] Error: %@", detail);
-            showDialog(localize(@"Error", nil), detail);
+            cell.detailTextLabel.text = [status localizedDescription];
+            NSData *errorData = ((NSError *)status).userInfo[AFNetworkingOperationFailingURLResponseDataErrorKey];
+            NSString *errorStr = [[NSString alloc] initWithData:errorData encoding:NSUTF8StringEncoding];
+            NSLog(@"[MSA] Error: %@", errorStr);
+            showDialog(localize(@"Error", nil), errorStr);
         }
     } else if (success) {
         self.whenItemSelected();

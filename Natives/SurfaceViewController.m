@@ -32,7 +32,7 @@ int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *bu
 static int currentHotbarSlot = -1;
 static GameSurfaceView* pojavWindow;
 
-@interface SurfaceViewController ()<UITextFieldDelegate, UIGestureRecognizerDelegate> {
+@interface SurfaceViewController ()<UITextFieldDelegate, UIGestureRecognizerDelegate, UIPointerInteractionDelegate> {
 }
 
 @property(nonatomic) NSDictionary* metadata;
@@ -58,6 +58,7 @@ static GameSurfaceView* pojavWindow;
 
 @property(nonatomic) UIImpactFeedbackGenerator *lightHaptic;
 @property(nonatomic) UIImpactFeedbackGenerator *mediumHaptic;
+@property(nonatomic) UIPointerInteraction *surfacePointerInteraction;
 
 @end
 
@@ -120,6 +121,8 @@ static GameSurfaceView* pojavWindow;
     self.surfaceView.layer.magnificationFilter = self.surfaceView.layer.minificationFilter = kCAFilterNearest;
     self.surfaceView.multipleTouchEnabled = YES;
     pojavWindow = self.surfaceView;
+    self.surfacePointerInteraction = [[UIPointerInteraction alloc] initWithDelegate:self];
+    [self.surfaceView addInteraction:self.surfacePointerInteraction];
 
     self.touchView = [[UIView alloc] initWithFrame:self.view.frame];
     self.touchView.backgroundColor = [UIColor colorWithRed:0 green:0 blue:0 alpha:1];
@@ -209,6 +212,7 @@ static GameSurfaceView* pojavWindow;
         GCMouse* mouse = note.object;
         [self registerMouseCallbacks:mouse];
         self.mousePointerView.hidden = isGrabbing || !virtualMouseEnabled;
+        [self.surfacePointerInteraction invalidate];
         [self setNeedsUpdateOfPrefersPointerLocked];
     }];
     self.mouseDisconnectCallback = [[NSNotificationCenter defaultCenter] addObserverForName:GCMouseDidDisconnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
@@ -278,22 +282,76 @@ static GameSurfaceView* pojavWindow;
 
 - (void)updateAudioSettings {
     NSError *sessionError = nil;
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    // Deactivate before changing category to avoid audio glitches
+    [session setActive:NO error:nil];
+
     AVAudioSessionCategory category;
     AVAudioSessionCategoryOptions options = 0;
     if(getPrefBool(@"video.allow_microphone")) {
         category = AVAudioSessionCategoryPlayAndRecord;
         options |= AVAudioSessionCategoryOptionAllowAirPlay | AVAudioSessionCategoryOptionAllowBluetoothA2DP | AVAudioSessionCategoryOptionDefaultToSpeaker;
-    } else if(getPrefBool(@"video.silence_with_switch")) {
-        category = AVAudioSessionCategorySoloAmbient;
     } else {
         category = AVAudioSessionCategoryPlayback;
     }
     if(!getPrefBool(@"video.silence_other_audio")) {
         options |= AVAudioSessionCategoryOptionMixWithOthers;
     }
-    AVAudioSession *session = AVAudioSession.sharedInstance;
     [session setCategory:category withOptions:options error:&sessionError];
+
+    if(getPrefBool(@"video.allow_microphone")) {
+        [session setPreferredSampleRate:48000.0 error:&sessionError];
+        [session setPreferredIOBufferDuration:0.005 error:&sessionError];
+    }
+
     [session setActive:YES error:&sessionError];
+
+    if(getPrefBool(@"video.allow_microphone")) {
+        [self selectMicrophoneSource];
+    }
+}
+
+- (void)selectMicrophoneSource {
+    NSError *error = nil;
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+
+    AVAudioSessionPortDescription *builtInMic = nil;
+    for (AVAudioSessionPortDescription *input in session.availableInputs) {
+        if ([input.portType isEqualToString:AVAudioSessionPortBuiltInMic]) {
+            builtInMic = input;
+            break;
+        }
+    }
+
+    if (!builtInMic || builtInMic.dataSources.count == 0) {
+        NSLog(@"[MicSource] No built-in mic or no data sources available");
+        return;
+    }
+
+    NSString *source = getPrefObject(@"video.microphone_source");
+    NSArray<NSString *> *preferredOrder = nil;
+    if (!source || [source isEqualToString:@"auto"]) {
+        preferredOrder = @[@"Front", @"Bottom", @"Back"];
+    } else if ([source isEqualToString:@"front"]) {
+        preferredOrder = @[@"Front"];
+    } else if ([source isEqualToString:@"bottom"]) {
+        preferredOrder = @[@"Bottom"];
+    } else if ([source isEqualToString:@"back"]) {
+        preferredOrder = @[@"Back"];
+    }
+
+    for (NSString *prefName in preferredOrder) {
+        for (AVAudioSessionDataSourceDescription *dataSource in builtInMic.dataSources) {
+            if ([dataSource.dataSourceName localizedCaseInsensitiveContainsString:prefName]) {
+                [session setPreferredInput:builtInMic error:&error];
+                [builtInMic setPreferredDataSource:dataSource error:&error];
+                NSLog(@"[MicSource] Selected: %@", dataSource.dataSourceName);
+                return;
+            }
+        }
+    }
+
+    NSLog(@"[MicSource] No matching data source found, using system default");
 }
 
 - (void)updateJetsamControl {
@@ -419,6 +477,7 @@ static GameSurfaceView* pojavWindow;
     }
     self.scrollPanGesture.enabled = !isGrabbing;
     self.mousePointerView.hidden = isGrabbing || !virtualMouseEnabled;
+    [self.surfacePointerInteraction invalidate];
     [self setNeedsUpdateOfPrefersPointerLocked];
 
     // Update buttons visibility
@@ -619,44 +678,41 @@ static GameSurfaceView* pojavWindow;
 }
 
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    BOOL handled = NO;
-
     for (UIPress *press in presses) {
-        if (press.key != nil && [KeyboardInput sendKeyEvent:press.key down:YES]) {
-            handled = YES;
+        if (press.key != nil) {
+            [KeyboardInput sendKeyEvent:press.key down:YES];
         }
     }
-    
-
-    if (!handled) {
-        [super pressesBegan:presses withEvent:event];
-    }
+    // Always call super so that inputTextField (UITextInput) can receive
+    // key events for text input (e.g., Minecraft chat).
+    [super pressesBegan:presses withEvent:event];
 }
 
 - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    BOOL handled = NO;
-
     for (UIPress *press in presses) {
-        if (press.key != nil && [KeyboardInput sendKeyEvent:press.key down:NO]) {
-            handled = YES;
+        if (press.key != nil) {
+            [KeyboardInput sendKeyEvent:press.key down:NO];
         }
     }
-    
-
-    if (!handled) {
-        [super pressesEnded:presses withEvent:event];
-    }
+    // Always call super so that inputTextField (UITextInput) can receive
+    // key-up events properly.
+    [super pressesEnded:presses withEvent:event];
 }
 
 - (BOOL)prefersPointerLocked {
     return GCMouse.mice.count > 0 && (isGrabbing || virtualMouseEnabled);
 }
 
+- (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction styleForRegion:(UIPointerRegion *)region {
+    return isGrabbing ? [UIPointerStyle hiddenPointerStyle] : nil;
+}
+
 - (void)registerMouseCallbacks:(GCMouse *)mouse {
     NSLog(@"Input: Got mouse %@", mouse);
     mouse.mouseInput.mouseMovedHandler = ^(GCMouseInput * _Nonnull mouse, float deltaX, float deltaY) {
-        // Pointer-lock state is not reliable on every iPadOS release. Relative
-        // movement is still valid while the game is grabbing the cursor.
+        if (!isGrabbing) {
+            return;
+        }
         [self sendTouchPoint:CGPointMake(deltaX, -deltaY) withEvent:ACTION_MOVE_MOTION];
     };
 

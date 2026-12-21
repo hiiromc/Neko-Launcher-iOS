@@ -113,10 +113,9 @@ int keycodeTable[UIKeyboardHIDUsageKeyboardRightGUI+1];
         NSLog(@"KeyboardInput: Unhandled key %lu", (unsigned long)key.keyCode);
     }
 
-    // GLFW exposes character callbacks separately from key callbacks. Sending both
-    // CharMods and Char invokes duplicate character callbacks in newer LWJGL stacks.
-    // key.characters.length < 11: skip sending characters if the string starts with UIKeyInput
-    if (isDown && key.characters.length < 11) {
+    // GLFW exposes character callbacks separately; choose one callback path to avoid duplicates.
+    BOOL sentChars = NO;
+    if (isDown && key.characters.length > 0 && key.characters.length < 11) {
         for (int i = 0; i < key.characters.length; i++) {
             int keychar = [key.characters characterAtIndex:i];
             if (isUseStackQueueCall) {
@@ -125,9 +124,12 @@ int keycodeTable[UIKeyboardHIDUsageKeyboardRightGUI+1];
                 CallbackBridge_nativeSendChar(keychar);
             }
         }
+        sentChars = YES;
     }
 
-    return keycode != 0 || isDown;
+    // Return YES if we handled a known keycode OR sent character events,
+    // so that the caller knows this event was consumed.
+    return keycode != 0 || sentChars;
 }
 
 @end
