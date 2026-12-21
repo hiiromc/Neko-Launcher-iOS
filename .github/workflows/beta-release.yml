@@ -1,0 +1,55 @@
+name: Build iOS beta IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "beta-*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build beta IPA
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build tools
+        run: |
+          brew install cmake ldid make temurin@8
+          echo "$(/usr/libexec/java_home -v 1.8)/bin" >> "$GITHUB_PATH"
+
+      - name: Build IPA
+        run: |
+          gmake -j"$(sysctl -n hw.ncpu)" package \
+            PLATFORM=2 \
+            VERSION=0.1 \
+            RELEASE=1 \
+            SDKPATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          test -s artifacts/org.angelauramc.amethyst-0.1-ios.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: neko-launcher-beta-0.1
+          path: artifacts/org.angelauramc.amethyst-0.1-ios.ipa
+          if-no-files-found: error
+
+      - name: Publish GitHub prerelease
+        if: startsWith(github.ref, 'refs/tags/beta-')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Neko Launcher Beta 0.1
+          prerelease: true
+          files: artifacts/org.angelauramc.amethyst-0.1-ios.ipa
+          fail_on_unmatched_files: true
