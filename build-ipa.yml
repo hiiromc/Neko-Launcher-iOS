@@ -1,0 +1,44 @@
+name: Build Neko Launcher IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - "copilot/**"
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout mã nguồn
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build ứng dụng
+        run: |
+          xcodebuild build \
+            -project Amethyst.xcodeproj \
+            -scheme Amethyst \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Đóng gói IPA
+        run: |
+          mkdir -p build/Payload
+          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1 | head -n 1)
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qry NekoLauncher.ipa Payload
+
+      - name: Tải file IPA về
+        uses: actions/upload-artifact@v4
+        with:
+          name: NekoLauncher-IPA
+          path: build/NekoLauncher.ipa
