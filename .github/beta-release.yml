@@ -1,0 +1,99 @@
+name: Build iOS Beta IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "beta-*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Neko Launcher IPA
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          brew install cmake ldid make
+          brew install --cask temurin@8
+
+      - name: Configure Java
+        run: |
+          JAVA_HOME=$(/usr/libexec/java_home -v 1.8)
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Check environment
+        run: |
+          uname -m
+          sw_vers
+          xcodebuild -version
+          java -version
+          gmake --version
+          cmake --version
+
+      - name: Build IPA
+        run: |
+          set -euo pipefail
+
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+
+          gmake -j"$(sysctl -n hw.ncpu)" package \
+            PLATFORM=2 \
+            VERSION=0.1 \
+            RELEASE=1 \
+            SDKPATH="$SDK_PATH"
+
+          IPA="artifacts/org.angelauramc.amethyst-0.1-ios.ipa"
+
+          if [ ! -s "$IPA" ]; then
+            echo "IPA not found!"
+            find . -name "*.ipa" -type f
+            exit 1
+          fi
+
+          echo "IPA build successful"
+          ls -lh "$IPA"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: neko-launcher-beta-0.1
+          path: artifacts/org.angelauramc.amethyst-0.1-ios.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neko-launcher-diagnostics
+          path: |
+            depends/java-17-openjdk/lib/server/libjvm.dylib
+            depends/java-21-openjdk/lib/server/libjvm.dylib
+          if-no-files-found: ignore
+
+      - name: Publish Beta Release
+        if: startsWith(github.ref, 'refs/tags/beta-')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Neko Launcher Beta 0.1
+          tag_name: ${{ github.ref_name }}
+          prerelease: true
+          generate_release_notes: true
+          files: artifacts/org.angelauramc.amethyst-0.1-ios.ipa
+          fail_on_unmatched_files: true
